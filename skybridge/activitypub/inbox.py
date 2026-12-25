@@ -33,6 +33,9 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any
 from urllib.parse import urldefrag, urljoin
 
@@ -69,6 +72,44 @@ def _fetchable(url: Any) -> bool:
     return get_settings().scheme == "http" and url.startswith("http://")
 
 
+# The server's client for remote documents, open for the app's lifetime (see
+# shared_client). Building one parses the CA bundle on the event loop, and a
+# new one per fetch also means a new TLS handshake per fetch.
+_client: httpx.AsyncClient | None = None
+
+
+def _new_client() -> httpx.AsyncClient:
+    # Redirects are followed by hand (see fetch_actor). Cookies are refused:
+    # one fetch must not carry state from an earlier one to the same host.
+    return httpx.AsyncClient(
+        timeout=10.0,
+        follow_redirects=False,
+        cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
+    )
+
+
+@asynccontextmanager
+async def shared_client() -> AsyncGenerator[None]:
+    """Keep one client open for every :func:`fetch_actor` in this block."""
+    global _client
+    async with _new_client() as client:
+        _client = client
+        try:
+            yield
+        finally:
+            _client = None
+
+
+@asynccontextmanager
+async def _fetch_client() -> AsyncGenerator[httpx.AsyncClient]:
+    """The shared client, or a throwaway one outside the server."""
+    if _client is not None:
+        yield _client
+        return
+    async with _new_client() as client:
+        yield client
+
+
 async def fetch_actor(actor_id: str) -> dict[str, Any] | None:
     """The remote actor (or key) document at ``actor_id``, or ``None``.
 
@@ -84,7 +125,7 @@ async def fetch_actor(actor_id: str) -> dict[str, Any] | None:
     }
     url = actor_id
     try:
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+        async with _fetch_client() as client:
             for _ in range(_MAX_REDIRECTS + 1):
                 resp = await client.get(url, headers=headers)
                 if resp.is_redirect:

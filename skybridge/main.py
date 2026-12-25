@@ -105,7 +105,8 @@ async def lifespan(app: FastAPI):
     app.state.stats_task = stats_task
 
     try:
-        yield
+        async with ap_inbox.shared_client():
+            yield
     finally:
         if ingest_task is not None:
             ingest_task.cancel()
