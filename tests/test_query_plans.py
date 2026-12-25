@@ -111,8 +111,8 @@ def _count(did: str) -> int:
             lambda: main._recent_posts(main.AUTHOR_POSTS, Record.did == HEAVY),
             "INDEX ix_record_author_posts",
         ),
-        # Labelled a plain, not covering, index search. The bytecode only
-        # defers a seek it never makes, since the index's own predicate
+        # Before SQLite 3.55, labelled a plain, not covering, index search. The
+        # bytecode only defers a seek it never makes, since the index's own predicate
         # already holds: 34k Notes counted in 2 ms on a 1M-row archive.
         ("post count", lambda: _count(HEAVY), "INDEX ix_record_author_posts"),
         (
@@ -132,7 +132,8 @@ def _count(did: str) -> int:
 )
 def test_listings_walk_their_partial_index(upgraded, page, run, index):
     (plan,) = _plans(run)
-    assert f"USING {index} " in plan, (page, plan)
+    assert plan.startswith("SEARCH record USING "), (page, plan)
+    assert f"{index} " in plan, (page, plan)
     assert "TEMP B-TREE" not in plan, (page, plan)
 
 
