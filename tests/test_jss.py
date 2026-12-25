@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import struct
+from base64 import b64encode
 
 import pytest
 import zstandard
+from libipld import encode_dag_cbor
 from skybridge.atproto import jss
 
 from tests.conftest import FIXTURES
@@ -59,8 +61,25 @@ def test_non_commit_rows_are_skipped():
     assert len(jss.decode_block(BLOCK.read_bytes())) < rows
 
 
+def test_opaque_bytes_are_base64_even_when_they_look_like_a_cid():
+    """Only a DAG-CBOR link is a link. A byte string holding a CID's bytes is
+    still bytes, and the live stream sends it as {"$bytes": ...}."""
+    cid = bytes.fromhex("01551220") + bytes(32)
+    row = {
+        "seq": 1,
+        "kind": jss.KIND_CREATE,
+        "collection": b"social.popfeed.feed.review",
+        "did": b"did:plc:x",
+        "rkey": b"r",
+        "rev": b"v",
+        "payload": encode_dag_cbor({"blob": cid}),
+    }
+    (event,) = jss.decode_block(_block([row]))
+    assert event["record"] == {"blob": {"$bytes": b64encode(cid).decode()}}
+
+
 def test_records_are_json_serializable_with_cids_as_links():
-    """DAG-CBOR links decode to bytes; the live stream sends {"$link": ...}."""
+    """DAG-CBOR links decode to CIDs; the live stream sends {"$link": ...}."""
     events = jss.decode_block(BLOCK.read_bytes())
     links = []
 

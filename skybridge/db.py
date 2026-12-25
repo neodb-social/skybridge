@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from time import monotonic
@@ -346,7 +346,7 @@ def _refresh_stats(engine: Engine, tables: set[str], *, stale: bool) -> None:
 
 
 @contextmanager
-def session_scope() -> Iterator[Session]:
+def session_scope() -> Generator[Session]:
     """Transactional session context: commit on success, rollback on error."""
     if _Session is None:
         init_db()

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import replace
+
 import pytest
 from skybridge import telemetry
+from skybridge.config import set_settings
 
 
 @pytest.fixture(autouse=True)
@@ -60,3 +64,35 @@ def test_record_ingested_swallows_exceptions(monkeypatch):
     monkeypatch.setattr(sentry_sdk.metrics, "count", _boom)
     telemetry._enabled = True
     telemetry.record_ingested("social.popfeed.feed.review", "create")  # must not raise
+
+
+# 2.x deprecates send_default_pii in favour of 3.x's data_collection.
+@pytest.mark.filterwarnings("ignore:The send_default_pii option:DeprecationWarning")
+def test_the_installed_sdk_accepts_our_calls(settings, monkeypatch):
+    """The fakes above accept anything, and telemetry.py swallows every error,
+    so an SDK release that drops an option would switch telemetry off silently.
+    This runs the real option check on a client that sends nothing."""
+    import sentry_sdk
+
+    class _NoTransport(sentry_sdk.Transport):
+        def capture_envelope(self, envelope):
+            pass
+
+    clients = []
+
+    def _real_client(**options):
+        clients.append(
+            sentry_sdk.Client(
+                **options,
+                transport=_NoTransport(),
+                default_integrations=False,
+                auto_enabling_integrations=False,
+            )
+        )
+
+    monkeypatch.setattr(sentry_sdk, "init", _real_client)
+    set_settings(replace(settings, sentry_dsn="https://public@sentry.invalid/1"))
+    assert telemetry.init_sentry() is True
+    assert clients[0].options["send_default_pii"] is False
+
+    inspect.signature(sentry_sdk.metrics.count).bind("name", 1, attributes={"k": "v"})
