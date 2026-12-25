@@ -34,6 +34,11 @@ from skybridge.models import BridgedActor, Delivery, Follow, Relay, utcnow
 
 log = logging.getLogger("skybridge.delivery")
 
+# httpx's own limits, except that an idle connection is kept for a minute
+# rather than 5 s: relays get every activity, often more than 5 s apart, and
+# each new connection costs a TLS handshake.
+_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=60.0)
+
 
 @dataclass
 class Task:
@@ -43,6 +48,16 @@ class Task:
     private_pem: str
     activity: dict[str, Any]
     attempt: int = 0
+    # ``activity`` as sent. A fanout passes one copy to all its tasks, and
+    # retries reuse it.
+    body: bytes = b""
+
+    def __post_init__(self) -> None:
+        self.body = self.body or _encode(self.activity)
+
+
+def _encode(activity: dict[str, Any]) -> bytes:
+    return json.dumps(activity).encode()
 
 
 @dataclass
@@ -90,7 +105,7 @@ class DeliveryWorker:
         await self.queue.put(task)
 
     async def _run(self) -> None:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=15.0, limits=_LIMITS) as client:
             while True:
                 task = await self.queue.get()
                 try:
@@ -102,13 +117,12 @@ class DeliveryWorker:
 
     async def _deliver(self, client: httpx.AsyncClient, task: Task) -> None:
         settings = get_settings()
-        body = json.dumps(task.activity).encode()
         ok, code = await post_signed(
             client,
             inbox=task.target_inbox,
             key_id=task.key_id,
             private_pem=task.private_pem,
-            body=body,
+            body=task.body,
         )
         _record_attempt(task, status="sent" if ok else "failed", code=code)
         # One retry per backoff entry: attempt N (0-based) failing schedules
@@ -288,8 +302,9 @@ async def _deliver_direct(
             key = _author_key(did)
         if key is not None:
             priv, key_id = key
+            body = _encode(activity)
             for inbox in follower_inboxes:
-                await worker.enqueue(Task(record_uri, inbox, key_id, priv, activity))
+                await worker.enqueue(Task(record_uri, inbox, key_id, priv, activity, body=body))
                 count += 1
     return count
 
@@ -339,8 +354,9 @@ async def fanout(
             log.exception("LD signing failed for %s; skipping relay path", record_uri)
         else:
             signed = {**activity, "signature": signature}
+            body = _encode(signed)
             for inbox in inboxes:
-                await worker.enqueue(Task(record_uri, inbox, key_id, priv, signed))
+                await worker.enqueue(Task(record_uri, inbox, key_id, priv, signed, body=body))
                 count += 1
 
     # Direct path: the bridged author delivers to its own followers.
@@ -393,6 +409,7 @@ async def forward_to_relays(
         "to": ["https://www.w3.org/ns/activitystreams#Public"],
         "object": activity,
     }
+    body = _encode(announce)
     for inbox in inboxes:
-        await worker.enqueue(Task(record_uri, inbox, key_id, priv, announce))
+        await worker.enqueue(Task(record_uri, inbox, key_id, priv, announce, body=body))
     return len(inboxes)
