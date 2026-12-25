@@ -56,10 +56,15 @@ def generate_keypair() -> tuple[str, str]:
 
 
 def derive_public_pem(private_pem: str) -> str:
-    """Public-key PEM derived from a private-key PEM."""
+    """Public-key PEM derived from a private-key PEM.
+
+    Validates the key in full, unlike :func:`load_private_key`: the relay key
+    comes from the operator and passes through here at startup.
+    """
+    key = serialization.load_pem_private_key(private_pem.encode(), password=None)
+    assert isinstance(key, RSAPrivateKey)
     return (
-        load_private_key(private_pem)
-        .public_key()
+        key.public_key()
         .public_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PublicFormat.SubjectPublicKeyInfo,
@@ -72,7 +77,16 @@ def derive_public_pem(private_pem: str) -> str:
 # the same author key once per target inbox — cache the parsed keys.
 @lru_cache(maxsize=256)
 def load_private_key(pem: str) -> RSAPrivateKey:
-    key = serialization.load_pem_private_key(pem.encode(), password=None)
+    """The key to sign with, parsed without checking its numbers.
+
+    The check (are the primes prime?) takes tens of milliseconds, on the event
+    loop, for each author not in the cache. It has nothing to find: author keys
+    come from :func:`generate_keypair`, and the relay key was checked by
+    :func:`derive_public_pem`.
+    """
+    key = serialization.load_pem_private_key(
+        pem.encode(), password=None, unsafe_skip_rsa_key_validation=True
+    )
     assert isinstance(key, RSAPrivateKey)
     return key
 
