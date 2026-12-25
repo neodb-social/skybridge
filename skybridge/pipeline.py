@@ -56,6 +56,8 @@ _PROFILE_COLLECTION = "social.popfeed.actor.profile"
 # the same path as a profile edit — never archived, never mints an actor, emits
 # an Update(Person) to that author's own followers — see _process_visibility.
 _VISIBILITY_COLLECTION = identity.VISIBILITY_COLLECTION
+# Records about the author rather than by them: they never mint an actor.
+_ACTOR_ONLY_COLLECTIONS = frozenset({_PROFILE_COLLECTION, _VISIBILITY_COLLECTION})
 
 # Jetstream ``identity`` events (handle changes) carry no collection at all.
 # Reported on Processed.collection so /stats and logs can tell them apart from
@@ -249,6 +251,13 @@ async def process_event(
     if optout.is_opted_out(did):
         return None
 
+    if collection in _ACTOR_ONLY_COLLECTIONS and not _is_bridged(did):
+        # These only ever change an actor we already have, and declarations
+        # arrive for the whole network: stop before the lookups below, all of
+        # which would come back empty. Still counted, as ingest volume.
+        telemetry.record_ingested(collection, operation)
+        return None
+
     # An account currently deactivated/suspended/taken down is gated: its
     # records stay as they are, but nothing new is bridged until it is active
     # again (see _process_account).
@@ -291,9 +300,7 @@ async def process_event(
 
     if collection == _VISIBILITY_COLLECTION:
         # Same rule as a profile edit, and for the same reason: a preference
-        # is not content, so it branches before ensure_actor. This one arrives
-        # for the whole network, so most events land on a DID we do not bridge
-        # and stop inside _process_visibility.
+        # is not content, so it branches before ensure_actor.
         return await _process_visibility(
             at_uri=at_uri,
             did=did,
@@ -1491,7 +1498,8 @@ async def _process_identity(
     handle = payload.get("handle") or ""
     if not did or not handle:
         return None
-    if optout.is_opted_out(did):
+    # First, as in _process_account: nearly every event stops here.
+    if not _is_bridged(did) or optout.is_opted_out(did):
         return None
 
     row = identity.rename_actor(did, handle)
