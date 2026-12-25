@@ -13,3 +13,5 @@ __pycache__
 .pre-commit-config.yaml
 Dockerfile
 compose.yml
+tests
+fixtures
