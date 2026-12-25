@@ -22,13 +22,14 @@ import hashlib
 from datetime import UTC, datetime
 from email.utils import format_datetime, parsedate_to_datetime
 from functools import lru_cache
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urldefrag, urlparse
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, RSAPublicKey
 from pyld import jsonld
+from pyld.documentloader.base import RemoteDocument
 
 from skybridge.ld_contexts import SCHEMAS
 
@@ -145,7 +146,11 @@ def sign_request(
     return out_headers
 
 
-def _ld_document_loader(url: str, options: dict | None = None) -> dict:
+# The vendored contexts, typed as what a pyld document loader returns.
+_LD_DOCUMENTS = cast(dict[str, RemoteDocument], SCHEMAS)
+
+
+def _ld_document_loader(url: str, options: dict[str, Any]) -> RemoteDocument:
     """Resolve JSON-LD context URLs from the vendored cache, never the network.
 
     Mirrors takahe's ``builtin_document_loader`` (including the empty-context
@@ -154,12 +159,12 @@ def _ld_document_loader(url: str, options: dict | None = None) -> dict:
     """
     pieces = urlparse(url)
     if pieces.hostname is None:
-        return SCHEMAS["unknown"]
+        return _LD_DOCUMENTS["unknown"]
     key = pieces.hostname + pieces.path.rstrip("/")
-    if key in SCHEMAS:
-        return SCHEMAS[key]
+    if key in _LD_DOCUMENTS:
+        return _LD_DOCUMENTS[key]
     wildcard = "*" + pieces.path.rstrip("/")
-    return SCHEMAS.get(wildcard, SCHEMAS["unknown"])
+    return _LD_DOCUMENTS.get(wildcard, _LD_DOCUMENTS["unknown"])
 
 
 def _ld_normalized_hash(document: dict[str, Any]) -> bytes:

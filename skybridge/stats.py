@@ -90,14 +90,12 @@ def count_stats() -> dict[str, Any]:
         likes = session.scalar(select(func.count()).select_from(Like))
 
         by_collection = dict(
-            session.execute(select(Record.collection, func.count()).group_by(Record.collection))
-            .tuples()
-            .all()
+            session.execute(
+                select(Record.collection, func.count()).group_by(Record.collection)
+            ).all()
         )
         delivery_by_status = dict(
-            session.execute(select(Delivery.status, func.count()).group_by(Delivery.status))
-            .tuples()
-            .all()
+            session.execute(select(Delivery.status, func.count()).group_by(Delivery.status)).all()
         )
 
     return {

@@ -28,7 +28,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import zstandard
-from libipld import decode_cid, decode_dag_cbor, encode_cid
+from libipld import CID, decode_dag_cbor
 
 from skybridge.atproto.events import micros_to_iso
 
@@ -81,20 +81,17 @@ def _json_safe(value: Any) -> Any:
     Segments store each event's *raw CBOR*, where a link is a binary CID and
     the JSON firehose would have rendered it as DAG-JSON's ``{"$link": "bafy…"}``
     (this is how blob references arrive live). Without this an archived record
-    carries raw ``bytes``, which neither matches a live record nor survives the
-    ``json.dumps`` that persists it.
+    carries ``CID`` objects and raw ``bytes``, which neither match a live record
+    nor survive the ``json.dumps`` that persists it.
     """
     if isinstance(value, dict):
         return {k: _json_safe(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_json_safe(v) for v in value]
+    if isinstance(value, CID):
+        return {"$link": str(value)}
     if isinstance(value, bytes):
-        try:
-            decode_cid(value)
-        except Exception:
-            # Not a CID: DAG-JSON renders opaque bytes as base64.
-            return {"$bytes": b64encode(value).decode("ascii")}
-        return {"$link": encode_cid(value)}
+        return {"$bytes": b64encode(value).decode("ascii")}
     return value
 
 
